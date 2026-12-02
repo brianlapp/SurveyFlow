@@ -43,7 +43,8 @@ def run():
     log(f"Intraday full refresh for {today}")
     init_db()
     run_id = start_run_log("intraday", today)
-    clear_date(today)
+    # No up-front clear_date: each insert replaces its own day only when its pull
+    # returned rows, so one failed source can't blank the day (Mike 12/1).
 
     errors = []
     meta_rows = google_rows = ims_rows = ao_rows = 0

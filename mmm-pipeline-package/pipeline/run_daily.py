@@ -52,7 +52,8 @@ def run(target_date=None):
 
     init_db()
     run_id = start_run_log("daily", target_date)
-    clear_date(target_date)
+    # No up-front clear_date: each insert replaces its own day only when its pull
+    # returned rows, so one failed source can't blank the day (Mike 12/1).
 
     errors = []
     meta_rows = google_rows = ims_rows = ao_rows = 0

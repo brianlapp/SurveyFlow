@@ -180,9 +180,12 @@ def classify_platform(compound_key):
 
 
 def _insert_ad_rows(rows, platform, normalize=False):
-    """Shared insert for creative-level spend (Meta / Google) into mmm_ad_spend."""
+    """Replace a day's creative-level spend (Meta / Google) in mmm_ad_spend.
+    The old rows go in the same transaction as the new ones, and only when the
+    pull returned rows: an empty pull (a Meta hiccup) keeps what's saved instead
+    of blanking the day (Mike 12/1: spend vanished for an hour at 4:15 PM)."""
     if not rows:
-        print(f"  insert {platform} rows: no rows to insert")
+        print(f"  insert {platform} rows: no rows — keeping what's saved")
         return
     prepared = []
     for r in rows:
@@ -209,6 +212,8 @@ def _insert_ad_rows(rows, platform, normalize=False):
     conn = get_connection()
     try:
         with _dict_cursor(conn) as c:
+            c.execute("DELETE FROM mmm_ad_spend WHERE date = ANY(%s::date[]) AND platform = %s",
+                      (sorted({p["date"] for p in prepared}), platform))
             c.executemany("""
                 INSERT INTO mmm_ad_spend
                     (date, platform, ad_id, ad_name, campaign_id, campaign_name,
@@ -268,6 +273,8 @@ def insert_ims_rows(rows):
     conn = get_connection()
     try:
         with conn.cursor() as c:
+            # Replace the day only when the pull returned rows (see _insert_ad_rows).
+            c.execute("DELETE FROM mmm_ims_revenue WHERE date = ANY(%s::date[])", (sorted({p["date"] for p in prepared}),))
             c.executemany("""
                 INSERT INTO mmm_ims_revenue (date, aff_id, sub_id, compound_key, revenue, ecpm, impressions)
                 VALUES (%(date)s, %(aff_id)s, %(sub_id)s, %(compound_key)s, %(revenue)s, %(ecpm)s, %(impressions)s)
@@ -298,6 +305,8 @@ def insert_ao_rows(rows):
     conn = get_connection()
     try:
         with conn.cursor() as c:
+            # Replace the day only when the pull returned rows (see _insert_ad_rows).
+            c.execute("DELETE FROM mmm_ao_revenue WHERE date = ANY(%s::date[])", (sorted({p["date"] for p in prepared}),))
             c.executemany("""
                 INSERT INTO mmm_ao_revenue (date, utm_source, utm_medium, compound_key, revenue, epi, signups)
                 VALUES (%(date)s, %(utm_source)s, %(utm_medium)s, %(compound_key)s, %(revenue)s, %(epi)s, %(signups)s)

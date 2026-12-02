@@ -128,9 +128,6 @@ def pull_meta_spend(credentials, date_start=None, date_stop=None):
                 if _attempt < 2:
                     print(f"  Meta insights {resp.status_code} (attempt {_attempt+1}/3) — retrying in 20s...")
                     time.sleep(20)
-                else:
-                    pass
-                break
             except Exception as _e:
                 if _attempt < 2:
                     print(f"  Meta insights error (attempt {_attempt+1}/3) — retrying in 20s...")
@@ -138,8 +135,8 @@ def pull_meta_spend(credentials, date_start=None, date_stop=None):
                 else:
                     raise
         if not resp.ok:
-            print(f"  Meta insights error: {resp.status_code} {resp.text[:200]}")
-            break
+            # Fail loudly: returning the rows so far would look like "no spend" (Mike 12/1).
+            raise RuntimeError(f"Meta insights {resp.status_code} after 3 tries: {resp.text[:200]}")
         data = resp.json()
         insights.extend(data.get("data", []))
         next_url = data.get("paging", {}).get("next")
