@@ -1,0 +1,90 @@
+name: MMM hourly refresh
+
+# Runs the MarketMunchies pipeline on GitHub instead of the Replit app (Brian 12/2: off Replit).
+# Same work the Replit endpoints did: /api/report/run = today's numbers (run_intraday), then
+# yesterday's close-out (run_daily) when it hasn't succeeded yet; /api/report/finalize = run_daily
+# for yesterday at 4/7/10 AM ET. The mmm-revenue-report Netlify timer starts this every hour at
+# :15 (workflow_dispatch). GitHub's own cron runs hours late, so the schedule below is only a
+# backstop in case that trigger stops.
+#
+# This repo is PUBLIC, so run logs are public: the pipeline's output (revenue, ad names) goes to
+# a file that is thrown away, never to the log. Details of each run are in mmm_run_log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      finalize:
+        description: "Also re-run yesterday's close-out (run_daily)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "41 */3 * * *"
+
+concurrency:
+  group: mmm-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mmm-pipeline-package
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_AD_ACCOUNT_ID: ${{ secrets.META_AD_ACCOUNT_ID }}
+      IMS_USERNAME: ${{ secrets.IMS_USERNAME }}
+      IMS_PASSWORD: ${{ secrets.IMS_PASSWORD }}
+      TMG_REVENUE_USER: ${{ secrets.TMG_REVENUE_USER }}
+      TMG_REVENUE_PASSWORD: ${{ secrets.TMG_REVENUE_PASSWORD }}
+      AFTEROFFERS_USERNAME: ${{ secrets.AFTEROFFERS_USERNAME }}
+      AFTEROFFERS_PASSWORD: ${{ secrets.AFTEROFFERS_PASSWORD }}
+      INTERACTIVE_OFFERS_USERNAME: ${{ secrets.INTERACTIVE_OFFERS_USERNAME }}
+      INTERACTIVE_OFFERS_PASSWORD: ${{ secrets.INTERACTIVE_OFFERS_PASSWORD }}
+      ZENECT_USERNAME: ${{ secrets.ZENECT_USERNAME }}
+      ZENECT_PASSWORD: ${{ secrets.ZENECT_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      # Google Ads: no API creds yet (Mike owes them); Google/Taboola spend come from elsewhere.
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          pip install -q anthropic google-ads google-auth gspread pandas playwright psycopg2-binary requests
+          python -m playwright install --with-deps chromium > /dev/null
+
+      - name: Today (run_intraday)
+        run: |
+          python pipeline/run_intraday.py > /tmp/intraday.log 2>&1 && echo "intraday: done" || echo "::warning::intraday exited non-zero (details in mmm_run_log)"
+
+      - name: Yesterday's close-out (run_daily) when due
+        run: |
+          y=$(TZ=America/New_York date -d yesterday +%F)
+          h=$(TZ=America/New_York date +%-H)
+          done=$(python - "$y" <<'PY'
+          import os, sys, psycopg2
+          c = psycopg2.connect(os.environ["NEON_DATABASE_URL"])
+          cur = c.cursor()
+          cur.execute("select 1 from mmm_run_log where run_type = 'daily' and run_date = %s and status = 'success' limit 1", (sys.argv[1],))
+          print("yes" if cur.fetchone() else "no")
+          PY
+          )
+          # Close out yesterday if it never succeeded, and again at the old finalize times
+          # (4/7/10 AM ET) so late partner numbers land; or when asked by hand.
+          if [ "$done" = "no" ] || [ "$h" = 4 ] || [ "$h" = 7 ] || [ "$h" = 10 ] || [ "${{ inputs.finalize }}" = "true" ]; then
+            python pipeline/run_daily.py "$y" > /tmp/daily.log 2>&1 && echo "daily $y: done" || echo "::warning::daily $y exited non-zero (details in mmm_run_log)"
+          else
+            echo "daily $y: already closed out"
+          fi
