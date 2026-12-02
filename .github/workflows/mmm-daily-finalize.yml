@@ -14,7 +14,6 @@ name: MMM Daily Finalize
 #   run is a successful "daily" for yesterday). If it fails, the job fails and
 #   GitHub emails the repo owner.
 #
-# Requires repo secret MMM_REPORT_TOKEN (same bearer used by the Netlify report).
 
 on:
   schedule:
@@ -36,8 +35,8 @@ jobs:
   finalize:
     runs-on: ubuntu-latest
     env:
-      BASE: https://product-give-away-survey-flow.replit.app
-      TOKEN: ${{ secrets.MMM_REPORT_TOKEN }}
+      # The report's own data endpoint (reads Neon directly since 12/2; no token needed).
+      REPORT: https://mmm-revenue-report.netlify.app/api/report
     steps:
       - name: Verify yesterday is fully finalized
         run: |
@@ -57,8 +56,7 @@ jobs:
           )
           echo "Waiting for yesterday's ($y) daily run to settle (up to ~7 min)..."
           for i in $(seq 1 28); do
-            curl -sS -m 60 "$BASE/api/report/mmm?days=4" \
-              -H "Authorization: Bearer $TOKEN" -o /tmp/report.json || true
+            curl -sS -m 60 "$REPORT?days=4" -o /tmp/report.json || true
             status=$(python3 -c 'import json;l=(json.load(open("/tmp/report.json")).get("latest") or {});print(l.get("status") or "")' 2>/dev/null || echo "")
             echo "  poll $i: latest status=${status:-<none>}"
             [ "$status" != "running" ] && break
